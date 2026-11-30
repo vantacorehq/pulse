@@ -88,7 +88,7 @@ fn read_cpu() -> io::Result<(u64, u64)> {
             "incomplete aggregate CPU counters",
         ));
     }
-    let total = values.iter().copied().fold(0u64, u64::saturating_add);
+    let total = values.iter().take(8).copied().fold(0u64, u64::saturating_add);
     let idle = values[3].saturating_add(values.get(4).copied().unwrap_or(0));
     Ok((total, idle))
 }
