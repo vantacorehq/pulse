@@ -1,67 +1,53 @@
 # pulse
 
-**Live TUI system monitor in pure Rust.**
+**A zero-dependency Linux system monitor written in Rust.**
 
-CPU · RAM · Disk · Network — cyberpunk radar style.
+Reads live kernel counters from `/proc`; it does not generate synthetic CPU, memory, disk, or network values.
 
-Zero dependencies. One binary. No crates.
+- CPU utilization from aggregate `/proc/stat` deltas
+- RAM utilization from `MemTotal` and `MemAvailable` in `/proc/meminfo`
+- Aggregate physical-disk read/write throughput from `/proc/diskstats`
+- Aggregate network receive/transmit throughput from `/proc/net/dev` (loopback excluded)
+- One-second sampling interval, ANSI terminal dashboard, no external crates
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+## Requirements
 
----
+- Linux with mounted `/proc` and `/sys`
+- Rust stable toolchain
 
-## Why it exists
+Other operating systems compile, but the monitor exits with an explicit unsupported-platform message because this release uses Linux kernel interfaces.
 
-Most system monitors pull in 30+ crates or force you into a full TUI framework.
+## Run
 
-`pulse` is intentionally minimal:
+```sh
+cargo run --release
+```
 
-- only `std`
-- smooth animated bars
-- works on Linux (reads `/proc` where possible)
-- falls back gracefully elsewhere
+Or install directly from Git:
 
-Perfect for servers, containers, and developer machines where you want something lighter than `htop`/`btop`.
-
-## Install & run
-
-```bash
+```sh
 cargo install --git https://github.com/vantacorehq/pulse
 pulse
 ```
 
-or
-
-```bash
-git clone https://github.com/vantacorehq/pulse
-cd pulse
-cargo run --release
-```
-
 Press `Ctrl-C` to exit.
 
-## What you see
+## Metrics and accounting
 
-```
-██ PULSE ██  cyberpunk system radar
-──────────────────────────────────────
-  CPU  ████████████████░░░░░░░░░░░░░░  52%
-  RAM  ████████████░░░░░░░░░░░░░░░░░░  41%
-  DISK ████░░░░░░░░░░░░░░░░░░░░░░░░░░  13%
-  NET  ████████████████████░░░░░░░░░░  67%
+- CPU is calculated from changes in aggregate CPU ticks; guest ticks are not double-counted.
+- RAM is used memory divided by total memory, using the kernel's `MemAvailable` estimate.
+- Disk throughput sums read and written sectors for whole devices and excludes loop, RAM, zram, and partition entries.
+- Network throughput sums received and transmitted bytes across non-loopback interfaces.
+- Rates are sampled deltas, not lifetime totals. The first visible sample appears after the initial interval.
+- Containers may expose restricted or namespaced counters; results reflect what the current process can read.
 
-radar sweep: ░░░░░░░░░░
-```
+## Validation
 
-## Code philosophy
-
-No external TUI libraries. Everything is ANSI escape sequences + a simple loop.
-Easy to fork and embed into your own tooling.
-
-## Tests
-
-```bash
-cargo test
+```sh
+cargo fmt --all -- --check
+cargo check --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
 ## License
