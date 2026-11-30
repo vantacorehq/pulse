@@ -47,9 +47,13 @@ fn main() {
     }
 }
 
+fn bar_filled(pct: u32, width: usize) -> usize {
+    ((u64::from(pct) * width as u64) / 100).min(width as u64) as usize
+}
+
 fn draw_bar(label: &str, pct: u32, color: &str) {
     let width = 30;
-    let filled = ((pct as usize * width) / 100).min(width);
+    let filled = bar_filled(pct, width);
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
     println!(
         "  {} {:<4} {}{}\x1b[0m  {:>3}%",
@@ -72,8 +76,8 @@ mod tests {
     #[test]
     fn pct_clamping() {
         let width = 30;
-        assert_eq!((0usize * width) / 100, 0);
-        assert_eq!((100usize * width) / 100, 30);
-        assert_eq!((150usize * width) / 100, 45); // then .min(width)
+        assert_eq!(bar_filled(0, width), 0);
+        assert_eq!(bar_filled(100, width), 30);
+        assert_eq!(bar_filled(150, width), 30);
     }
 }
