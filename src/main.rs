@@ -201,7 +201,11 @@ fn draw_bar(label: &str, pct: u32, color: &str) {
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
     println!(
         "  {} {:<4} {}{}\\x1b[0m  {:>3}%",
-        color, label, color, bar, pct.min(100)
+        color,
+        label,
+        color,
+        bar,
+        pct.min(100)
     );
 }
 
