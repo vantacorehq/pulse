@@ -64,9 +64,10 @@ impl Counters {
 #[cfg(target_os = "linux")]
 fn read_cpu() -> io::Result<(u64, u64)> {
     let stat = fs::read_to_string("/proc/stat")?;
-    let line = stat.lines().next().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "missing aggregate CPU line")
-    })?;
+    let line = stat
+        .lines()
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing aggregate CPU line"))?;
     let mut fields = line.split_whitespace();
     if fields.next() != Some("cpu") {
         return Err(io::Error::new(
@@ -76,9 +77,9 @@ fn read_cpu() -> io::Result<(u64, u64)> {
     }
     let values: Vec<u64> = fields
         .map(|field| {
-            field.parse::<u64>().map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "invalid CPU counter")
-            })
+            field
+                .parse::<u64>()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid CPU counter"))
         })
         .collect::<io::Result<_>>()?;
     if values.len() < 4 {
@@ -102,7 +103,10 @@ fn read_memory() -> io::Result<(u64, u64)> {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
-        let value = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+        let value = rest
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<u64>().ok());
         match (name, value) {
             ("MemTotal", Some(v)) => total = Some(v),
             ("MemAvailable", Some(v)) => available = Some(v),
@@ -113,7 +117,10 @@ fn read_memory() -> io::Result<(u64, u64)> {
         }
     }
     let total = total.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "MemTotal missing from /proc/meminfo")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "MemTotal missing from /proc/meminfo",
+        )
     })?;
     Ok((total, available.unwrap_or(fallback)))
 }
@@ -169,8 +176,7 @@ fn rate_per_second(current: u64, previous: u64, elapsed: Duration) -> u64 {
     if seconds <= 0.0 {
         0
     } else {
-        (current.saturating_sub(previous) as f64 / seconds)
-            .min(u64::MAX as f64) as u64
+        (current.saturating_sub(previous) as f64 / seconds).min(u64::MAX as f64) as u64
     }
 }
 
@@ -250,16 +256,32 @@ mod tests {
 
     #[test]
     fn cpu_usage_uses_delta_and_clamps_idle() {
-        let previous = Counters { cpu_total: 100, cpu_idle: 70, ..Counters::default() };
-        let current = Counters { cpu_total: 200, cpu_idle: 120, ..Counters::default() };
+        let previous = Counters {
+            cpu_total: 100,
+            cpu_idle: 70,
+            ..Counters::default()
+        };
+        let current = Counters {
+            cpu_total: 200,
+            cpu_idle: 120,
+            ..Counters::default()
+        };
         assert_eq!(current.cpu_percent_since(previous), 50);
     }
 
     #[test]
     fn memory_usage_is_bounded() {
-        let metrics = Counters { memory_total_kib: 100, memory_available_kib: 150, ..Counters::default() };
+        let metrics = Counters {
+            memory_total_kib: 100,
+            memory_available_kib: 150,
+            ..Counters::default()
+        };
         assert_eq!(metrics.memory_percent(), 0);
-        let metrics = Counters { memory_total_kib: 100, memory_available_kib: 25, ..Counters::default() };
+        let metrics = Counters {
+            memory_total_kib: 100,
+            memory_available_kib: 25,
+            ..Counters::default()
+        };
         assert_eq!(metrics.memory_percent(), 75);
     }
 
