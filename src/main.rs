@@ -1,64 +1,245 @@
-//! pulse — pure Rust live TUI system monitor.
-//! Cyberpunk radar style. Zero dependencies.
+//! pulse — live Linux system monitor with a compact terminal dashboard.
+//! Reads kernel counters from /proc; it never fabricates telemetry.
 
+use std::fs;
 use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
-fn main() {
-    let mut stdout = io::stdout();
-    let start = Instant::now();
-    let mut frame = 0u64;
+#[derive(Clone, Copy, Debug, Default)]
+struct Counters {
+    cpu_total: u64,
+    cpu_idle: u64,
+    disk_bytes: u64,
+    net_bytes: u64,
+    memory_total_kib: u64,
+    memory_available_kib: u64,
+}
 
-    // Hide cursor
-    print!("\x1b[?25l");
-    let _ = stdout.flush();
+impl Counters {
+    fn read() -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(Self {
+                cpu_total: read_cpu()?.0,
+                cpu_idle: read_cpu()?.1,
+                disk_bytes: read_disk_bytes()?,
+                net_bytes: read_network_bytes()?,
+                memory_total_kib: read_memory()?.0,
+                memory_available_kib: read_memory()?.1,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "pulse currently reads Linux /proc counters",
+            ))
+        }
+    }
 
-    loop {
-        frame += 1;
-        // clear + home
-        print!("\x1b[2J\x1b[H");
+    fn cpu_percent_since(self, previous: Self) -> u32 {
+        let total = self.cpu_total.saturating_sub(previous.cpu_total);
+        let idle = self.cpu_idle.saturating_sub(previous.cpu_idle).min(total);
+        if total == 0 {
+            0
+        } else {
+            (((total - idle) as f64 / total as f64) * 100.0).round() as u32
+        }
+    }
 
-        println!("\x1b[1;35m██ PULSE ██\x1b[0m  \x1b[90mcyberpunk system radar\x1b[0m");
-        println!("\x1b[90m──────────────────────────────────────\x1b[0m");
-
-        // Smooth synthetic values (replace with real /proc reads on Linux)
-        let t = start.elapsed().as_secs_f32();
-        let cpu = ((t.sin() * 0.35 + 0.55) * 100.0) as u32;
-        let mem = 38 + ((t * 0.7).sin().abs() * 25.0) as u32;
-        let disk = 8 + (frame % 12) as u32;
-        let net = ((t * 2.3).sin().abs() * 75.0) as u32;
-
-        draw_bar("CPU ", cpu, "\x1b[1;32m");
-        draw_bar("RAM ", mem, "\x1b[1;36m");
-        draw_bar("DISK", disk, "\x1b[1;33m");
-        draw_bar("NET ", net, "\x1b[1;35m");
-
-        println!();
-        let sweep = (frame % 24) as usize;
-        println!(
-            "\x1b[90mradar sweep: {}\x1b[0m",
-            "░".repeat(sweep) + &" ".repeat(24 - sweep)
-        );
-        println!("\x1b[90mCtrl-C to exit\x1b[0m");
-
-        stdout.flush().ok();
-        thread::sleep(Duration::from_millis(110));
+    fn memory_percent(self) -> u32 {
+        if self.memory_total_kib == 0 {
+            return 0;
+        }
+        let used = self
+            .memory_total_kib
+            .saturating_sub(self.memory_available_kib.min(self.memory_total_kib));
+        ((used as f64 / self.memory_total_kib as f64) * 100.0).round() as u32
     }
 }
 
+#[cfg(target_os = "linux")]
+fn read_cpu() -> io::Result<(u64, u64)> {
+    let stat = fs::read_to_string("/proc/stat")?;
+    let line = stat.lines().next().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "missing aggregate CPU line")
+    })?;
+    let mut fields = line.split_whitespace();
+    if fields.next() != Some("cpu") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed aggregate CPU line",
+        ));
+    }
+    let values: Vec<u64> = fields
+        .map(|field| {
+            field.parse::<u64>().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid CPU counter")
+            })
+        })
+        .collect::<io::Result<_>>()?;
+    if values.len() < 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "incomplete aggregate CPU counters",
+        ));
+    }
+    let total = values.iter().copied().fold(0u64, u64::saturating_add);
+    let idle = values[3].saturating_add(values.get(4).copied().unwrap_or(0));
+    Ok((total, idle))
+}
+
+#[cfg(target_os = "linux")]
+fn read_memory() -> io::Result<(u64, u64)> {
+    let contents = fs::read_to_string("/proc/meminfo")?;
+    let mut total = None;
+    let mut available = None;
+    let mut fallback = 0u64;
+    for line in contents.lines() {
+        let Some((name, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let value = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+        match (name, value) {
+            ("MemTotal", Some(v)) => total = Some(v),
+            ("MemAvailable", Some(v)) => available = Some(v),
+            ("MemFree" | "Buffers" | "Cached" | "SReclaimable", Some(v)) => {
+                fallback = fallback.saturating_add(v);
+            }
+            _ => {}
+        }
+    }
+    let total = total.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "MemTotal missing from /proc/meminfo")
+    })?;
+    Ok((total, available.unwrap_or(fallback)))
+}
+
+#[cfg(target_os = "linux")]
+fn read_disk_bytes() -> io::Result<u64> {
+    let contents = fs::read_to_string("/proc/diskstats")?;
+    let mut sectors = 0u64;
+    for line in contents.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 10 {
+            continue;
+        }
+        let name = fields[2];
+        if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") {
+            continue;
+        }
+        let device = format!("/sys/dev/block/{}:{}/partition", fields[0], fields[1]);
+        if fs::metadata(device).is_ok() {
+            continue;
+        }
+        let read = fields[5].parse::<u64>().unwrap_or(0);
+        let written = fields[9].parse::<u64>().unwrap_or(0);
+        sectors = sectors.saturating_add(read).saturating_add(written);
+    }
+    Ok(sectors.saturating_mul(512))
+}
+
+#[cfg(target_os = "linux")]
+fn read_network_bytes() -> io::Result<u64> {
+    let contents = fs::read_to_string("/proc/net/dev")?;
+    let mut total = 0u64;
+    for line in contents.lines().skip(2) {
+        let Some((interface, counters)) = line.split_once(':') else {
+            continue;
+        };
+        if interface.trim() == "lo" {
+            continue;
+        }
+        let values: Vec<u64> = counters
+            .split_whitespace()
+            .filter_map(|field| field.parse::<u64>().ok())
+            .collect();
+        if values.len() >= 9 {
+            total = total.saturating_add(values[0]).saturating_add(values[8]);
+        }
+    }
+    Ok(total)
+}
+
+fn rate_per_second(current: u64, previous: u64, elapsed: Duration) -> u64 {
+    let seconds = elapsed.as_secs_f64();
+    if seconds <= 0.0 {
+        0
+    } else {
+        (current.saturating_sub(previous) as f64 / seconds)
+            .min(u64::MAX as f64) as u64
+    }
+}
+
+fn format_rate(bytes_per_second: u64) -> String {
+    const UNITS: [&str; 4] = ["B/s", "KiB/s", "MiB/s", "GiB/s"];
+    let mut value = bytes_per_second as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:7.1} {}", UNITS[unit])
+}
+
 fn bar_filled(pct: u32, width: usize) -> usize {
-    ((u64::from(pct) * width as u64) / 100).min(width as u64) as usize
+    ((u64::from(pct.min(100)) * width as u64) / 100) as usize
 }
 
 fn draw_bar(label: &str, pct: u32, color: &str) {
     let width = 30;
     let filled = bar_filled(pct, width);
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
-    println!(
-        "  {} {:<4} {}{}\x1b[0m  {:>3}%",
-        color, label, color, bar, pct
-    );
+    println!("  {} {:<4} {}{}\x1b[0m  {:>3}%", color, label, color, bar, pct.min(100));
+}
+
+fn main() {
+    let mut stdout = io::stdout();
+    let mut previous = match Counters::read() {
+        Ok(counters) => counters,
+        Err(error) => {
+            eprintln!("pulse: cannot read system metrics: {error}");
+            return;
+        }
+    };
+    let mut previous_at = Instant::now();
+
+    print!("\x1b[?25l");
+    let _ = stdout.flush();
+
+    loop {
+        thread::sleep(Duration::from_millis(1000));
+        let current = match Counters::read() {
+            Ok(counters) => counters,
+            Err(error) => {
+                eprintln!("pulse: metrics unavailable: {error}");
+                break;
+            }
+        };
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(previous_at);
+        let cpu = current.cpu_percent_since(previous);
+        let memory = current.memory_percent();
+        let disk_rate = rate_per_second(current.disk_bytes, previous.disk_bytes, elapsed);
+        let network_rate = rate_per_second(current.net_bytes, previous.net_bytes, elapsed);
+
+        print!("\x1b[2J\x1b[H");
+        println!("\x1b[1;35m██ PULSE ██\x1b[0m  \x1b[90mLinux kernel telemetry\x1b[0m");
+        println!("\x1b[90m────────────────────────────────────────────\x1b[0m");
+        draw_bar("CPU", cpu, "\x1b[1;32m");
+        draw_bar("RAM", memory, "\x1b[1;36m");
+        println!("  DISK  {}", format_rate(disk_rate));
+        println!("  NET   {}", format_rate(network_rate));
+        println!();
+        println!("\x1b[90mSample interval: {:.2}s | Ctrl-C to exit\x1b[0m", elapsed.as_secs_f64());
+        let _ = stdout.flush();
+
+        previous = current;
+        previous_at = now;
+    }
+    print!("\x1b[?25h");
+    let _ = stdout.flush();
 }
 
 #[cfg(test)]
@@ -66,18 +247,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bar_width_never_exceeds() {
-        // Just ensure the function does not panic on edge values
-        draw_bar("TEST", 0, "");
-        draw_bar("TEST", 100, "");
-        draw_bar("TEST", 150, ""); // should clamp
+    fn cpu_usage_uses_delta_and_clamps_idle() {
+        let previous = Counters { cpu_total: 100, cpu_idle: 70, ..Counters::default() };
+        let current = Counters { cpu_total: 200, cpu_idle: 120, ..Counters::default() };
+        assert_eq!(current.cpu_percent_since(previous), 50);
     }
 
     #[test]
-    fn pct_clamping() {
-        let width = 30;
-        assert_eq!(bar_filled(0, width), 0);
-        assert_eq!(bar_filled(100, width), 30);
-        assert_eq!(bar_filled(150, width), 30);
+    fn memory_usage_is_bounded() {
+        let metrics = Counters { memory_total_kib: 100, memory_available_kib: 150, ..Counters::default() };
+        assert_eq!(metrics.memory_percent(), 0);
+        let metrics = Counters { memory_total_kib: 100, memory_available_kib: 25, ..Counters::default() };
+        assert_eq!(metrics.memory_percent(), 75);
+    }
+
+    #[test]
+    fn rates_and_bars_are_safe() {
+        assert_eq!(rate_per_second(200, 100, Duration::from_secs(2)), 50);
+        assert_eq!(bar_filled(150, 30), 30);
+        assert_eq!(bar_filled(50, 30), 15);
+    }
+
+    #[test]
+    fn formats_byte_rates() {
+        assert_eq!(format_rate(1024), "    1.0 KiB/s");
     }
 }
