@@ -199,7 +199,10 @@ fn draw_bar(label: &str, pct: u32, color: &str) {
     let width = 30;
     let filled = bar_filled(pct, width);
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
-    println!("  {} {:<4} {}{}\x1b[0m  {:>3}%", color, label, color, bar, pct.min(100));
+    println!(
+        "  {} {:<4} {}{}\\x1b[0m  {:>3}%",
+        color, label, color, bar, pct.min(100)
+    );
 }
 
 fn main() {
@@ -240,7 +243,10 @@ fn main() {
         println!("  DISK  {}", format_rate(disk_rate));
         println!("  NET   {}", format_rate(network_rate));
         println!();
-        println!("\x1b[90mSample interval: {:.2}s | Ctrl-C to exit\x1b[0m", elapsed.as_secs_f64());
+        println!(
+            "\\x1b[90mSample interval: {:.2}s | Ctrl-C to exit\\x1b[0m",
+            elapsed.as_secs_f64()
+        );
         let _ = stdout.flush();
 
         previous = current;
