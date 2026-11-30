@@ -36,7 +36,10 @@ fn main() {
 
         println!();
         let sweep = (frame % 24) as usize;
-        println!("\x1b[90mradar sweep: {}\x1b[0m", "░".repeat(sweep) + &" ".repeat(24 - sweep));
+        println!(
+            "\x1b[90mradar sweep: {}\x1b[0m",
+            "░".repeat(sweep) + &" ".repeat(24 - sweep)
+        );
         println!("\x1b[90mCtrl-C to exit\x1b[0m");
 
         stdout.flush().ok();
@@ -48,7 +51,10 @@ fn draw_bar(label: &str, pct: u32, color: &str) {
     let width = 30;
     let filled = ((pct as usize * width) / 100).min(width);
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
-    println!("  {} {:<4} {}{}\x1b[0m  {:>3}%", color, label, color, bar, pct);
+    println!(
+        "  {} {:<4} {}{}\x1b[0m  {:>3}%",
+        color, label, color, bar, pct
+    );
 }
 
 #[cfg(test)]
