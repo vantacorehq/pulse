@@ -20,13 +20,15 @@ impl Counters {
     fn read() -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         {
+            let (cpu_total, cpu_idle) = read_cpu()?;
+            let (memory_total_kib, memory_available_kib) = read_memory()?;
             Ok(Self {
-                cpu_total: read_cpu()?.0,
-                cpu_idle: read_cpu()?.1,
+                cpu_total,
+                cpu_idle,
                 disk_bytes: read_disk_bytes()?,
                 net_bytes: read_network_bytes()?,
-                memory_total_kib: read_memory()?.0,
-                memory_available_kib: read_memory()?.1,
+                memory_total_kib,
+                memory_available_kib,
             })
         }
         #[cfg(not(target_os = "linux"))]
