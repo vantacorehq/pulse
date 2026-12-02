@@ -107,17 +107,21 @@ fn read_memory() -> io::Result<(u64, u64)> {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
-        let value = rest
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<u64>().ok());
-        match (name, value) {
-            ("MemTotal", Some(v)) => total = Some(v),
-            ("MemAvailable", Some(v)) => available = Some(v),
-            ("MemFree" | "Buffers" | "Cached" | "SReclaimable", Some(v)) => {
-                fallback = fallback.saturating_add(v);
+        if matches!(name, "MemTotal" | "MemAvailable" | "MemFree" | "Buffers" | "Cached" | "SReclaimable") {
+            let value = rest
+                .split_whitespace()
+                .next()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing memory counter"))?
+                .parse::<u64>()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid memory counter"))?;
+            match name {
+                "MemTotal" => total = Some(value),
+                "MemAvailable" => available = Some(value),
+                "MemFree" | "Buffers" | "Cached" | "SReclaimable" => {
+                    fallback = fallback.saturating_add(value);
+                }
+                _ => unreachable!(),
             }
-            _ => {}
         }
     }
     let total = total.ok_or_else(|| {
@@ -146,8 +150,12 @@ fn read_disk_bytes() -> io::Result<u64> {
         if fs::metadata(device).is_ok() {
             continue;
         }
-        let read = fields[5].parse::<u64>().unwrap_or(0);
-        let written = fields[9].parse::<u64>().unwrap_or(0);
+        let read = fields[5]
+            .parse::<u64>()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid disk read counter"))?;
+        let written = fields[9]
+            .parse::<u64>()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid disk write counter"))?;
         sectors = sectors.saturating_add(read).saturating_add(written);
     }
     Ok(sectors.saturating_mul(512))
@@ -166,11 +174,19 @@ fn read_network_bytes() -> io::Result<u64> {
         }
         let values: Vec<u64> = counters
             .split_whitespace()
-            .filter_map(|field| field.parse::<u64>().ok())
-            .collect();
-        if values.len() >= 9 {
-            total = total.saturating_add(values[0]).saturating_add(values[8]);
+            .map(|field| {
+                field.parse::<u64>().map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "invalid network counter")
+                })
+            })
+            .collect::<io::Result<_>>()?;
+        if values.len() < 9 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "incomplete network counters",
+            ));
         }
+        total = total.saturating_add(values[0]).saturating_add(values[8]);
     }
     Ok(total)
 }
