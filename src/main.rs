@@ -204,7 +204,7 @@ fn draw_bar(label: &str, pct: u32, color: &str) {
     let filled = bar_filled(pct, width);
     let bar = "█".repeat(filled) + &"░".repeat(width - filled);
     println!(
-        "  {} {:<4} {}{}\\x1b[0m  {:>3}%",
+        "  {} {:<4} {}{}\x1b[0m  {:>3}%",
         color,
         label,
         color,
@@ -223,9 +223,6 @@ fn main() {
         }
     };
     let mut previous_at = Instant::now();
-
-    print!("\x1b[?25l");
-    let _ = stdout.flush();
 
     loop {
         thread::sleep(Duration::from_millis(1000));
@@ -252,7 +249,7 @@ fn main() {
         println!("  NET   {}", format_rate(network_rate));
         println!();
         println!(
-            "\\x1b[90mSample interval: {:.2}s | Ctrl-C to exit\\x1b[0m",
+            "\x1b[90mSample interval: {:.2}s | Ctrl-C to exit\x1b[0m",
             elapsed.as_secs_f64()
         );
         let _ = stdout.flush();
@@ -260,8 +257,6 @@ fn main() {
         previous = current;
         previous_at = now;
     }
-    print!("\x1b[?25h");
-    let _ = stdout.flush();
 }
 
 #[cfg(test)]
