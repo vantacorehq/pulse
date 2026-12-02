@@ -107,13 +107,20 @@ fn read_memory() -> io::Result<(u64, u64)> {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
-        if matches!(name, "MemTotal" | "MemAvailable" | "MemFree" | "Buffers" | "Cached" | "SReclaimable") {
+        if matches!(
+            name,
+            "MemTotal" | "MemAvailable" | "MemFree" | "Buffers" | "Cached" | "SReclaimable"
+        ) {
             let value = rest
                 .split_whitespace()
                 .next()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing memory counter"))?
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "missing memory counter")
+                })?
                 .parse::<u64>()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid memory counter"))?;
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "invalid memory counter")
+                })?;
             match name {
                 "MemTotal" => total = Some(value),
                 "MemAvailable" => available = Some(value),
@@ -153,9 +160,9 @@ fn read_disk_bytes() -> io::Result<u64> {
         let read = fields[5]
             .parse::<u64>()
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid disk read counter"))?;
-        let written = fields[9]
-            .parse::<u64>()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid disk write counter"))?;
+        let written = fields[9].parse::<u64>().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid disk write counter")
+        })?;
         sectors = sectors.saturating_add(read).saturating_add(written);
     }
     Ok(sectors.saturating_mul(512))
