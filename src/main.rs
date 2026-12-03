@@ -236,13 +236,13 @@ fn draw_bar(label: &str, pct: u32, color: &str) {
     );
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let mut stdout = io::stdout();
     let mut previous = match Counters::read() {
         Ok(counters) => counters,
         Err(error) => {
             eprintln!("pulse: cannot read system metrics: {error}");
-            return;
+            return std::process::ExitCode::FAILURE;
         }
     };
     let mut previous_at = Instant::now();
@@ -253,7 +253,7 @@ fn main() {
             Ok(counters) => counters,
             Err(error) => {
                 eprintln!("pulse: metrics unavailable: {error}");
-                break;
+                return std::process::ExitCode::FAILURE;
             }
         };
         let now = Instant::now();
