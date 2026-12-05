@@ -141,6 +141,15 @@ fn read_memory() -> io::Result<(u64, u64)> {
 }
 
 #[cfg(target_os = "linux")]
+fn should_count_disk_device(name: &str, is_partition: bool, has_slaves: bool) -> bool {
+    !is_partition
+        && !has_slaves
+        && !name.starts_with("loop")
+        && !name.starts_with("ram")
+        && !name.starts_with("zram")
+}
+
+#[cfg(target_os = "linux")]
 fn read_disk_bytes() -> io::Result<u64> {
     let contents = fs::read_to_string("/proc/diskstats")?;
     let mut sectors = 0u64;
@@ -150,11 +159,24 @@ fn read_disk_bytes() -> io::Result<u64> {
             continue;
         }
         let name = fields[2];
-        if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") {
-            continue;
-        }
-        let device = format!("/sys/dev/block/{}:{}/partition", fields[0], fields[1]);
-        if fs::metadata(device).is_ok() {
+        let device_id = format!("{}:{}", fields[0], fields[1]);
+        let sysfs_device = format!("/sys/dev/block/{device_id}");
+        let is_partition = fs::metadata(format!("{sysfs_device}/partition")).is_ok();
+        // Device-mapper, RAID, and other stacked block devices report the
+        // same I/O as their underlying devices. Count only leaf devices so
+        // aggregate throughput is not double-counted.
+        let has_slaves = match fs::read_dir(format!("{sysfs_device}/slaves")) {
+            Ok(mut entries) => match entries.next() {
+                Some(entry) => {
+                    entry?;
+                    true
+                }
+                None => false,
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
+        if !should_count_disk_device(name, is_partition, has_slaves) {
             continue;
         }
         let read = fields[5]
@@ -315,6 +337,16 @@ mod tests {
             ..Counters::default()
         };
         assert_eq!(metrics.memory_percent(), 75);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn disk_accounting_excludes_partitions_and_stacked_devices() {
+        assert!(should_count_disk_device("sda", false, false));
+        assert!(!should_count_disk_device("sda1", true, false));
+        assert!(!should_count_disk_device("dm-0", false, true));
+        assert!(!should_count_disk_device("loop0", false, false));
+        assert!(!should_count_disk_device("zram0", false, false));
     }
 
     #[test]
